@@ -10,7 +10,7 @@ import {
 	MAX_VIDEO_BYTES,
 } from "../../utils/mime.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
-import { resolveReadPathAsync } from "./path-utils.ts";
+import { findFile, readCandidates } from "./path-utils.ts";
 import { readRenderers } from "./renderers/read.ts";
 import { type TypeBoxAgentTool, wrapToolDefinition } from "./tool-definition-wrapper.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, type TruncationResult, truncateHead } from "./truncate.ts";
@@ -63,7 +63,10 @@ export interface ReadToolDetails {
 export interface ReadOperations {
 	/** Read file contents as a Buffer */
 	readFile: (absolutePath: string) => Promise<Buffer>;
-	/** Check if file is readable (throw if not) */
+	/**
+	 * Check if file is readable (throw if not). Reject with an error whose `code` is `ENOENT` for a path that names
+	 * nothing: only then does the tool try the path's other spellings (Unicode spaces, macOS screenshot names).
+	 */
 	access: (absolutePath: string) => Promise<void>;
 	/** Detect image MIME type, return null or undefined for non-images */
 	detectImageMimeType?: (absolutePath: string) => Promise<string | null | undefined>;
@@ -282,11 +285,18 @@ export function createReadToolDefinition(
 
 				(async () => {
 					try {
-						const absolutePath = await resolveReadPathAsync(path, ctx?.cwd || cwd);
+						// Find the file and check it exists and is readable.
+						const lookup = await findFile(
+							readCandidates(path, ctx?.cwd || cwd),
+							(candidate) => ops.access(candidate),
+							options?.operations ? "custom" : "local",
+							signal,
+						);
 						if (aborted) return;
-						// Check if file exists and is readable.
-						await ops.access(absolutePath);
-						if (aborted) return;
+						if (lookup.kind === "failed") throw lookup.error;
+						const absolutePath = lookup.candidate.absolutePath;
+						// Name the file: after several reads the model cannot otherwise tell which attachment is which.
+						const shown = lookup.candidate.spelling;
 						const mimeType = ops.detectImageMimeType ? await ops.detectImageMimeType(absolutePath) : undefined;
 						const videoMimeType =
 							!mimeType && ops.detectVideoMimeType ? await ops.detectVideoMimeType(absolutePath) : null;
@@ -300,10 +310,10 @@ export function createReadToolDefinition(
 								resizeOptions: ctx?.model?.inputLimits?.images?.resize ?? fallbackResizeOptions,
 							});
 							if (!processed.ok) {
-								const textNote = `Read image file [${mimeType}]\n${processed.message}`;
+								const textNote = `Read image file ${shown} [${mimeType}]\n${processed.message}`;
 								content = [{ type: "text", text: textNote }];
 							} else {
-								let textNote = `Read image file [${processed.mimeType}]`;
+								let textNote = `Read image file ${shown} [${processed.mimeType}]`;
 								if (processed.hints.length > 0) textNote += `\n${processed.hints.join("\n")}`;
 								content = [
 									{ type: "text", text: textNote },
@@ -326,7 +336,7 @@ export function createReadToolDefinition(
 									`Video file is ${formatSize(buffer.byteLength)}, exceeds ${formatSize(MAX_VIDEO_BYTES)} limit`,
 								);
 							}
-							const textNote = `Read video file [${videoMimeType}] (${formatSize(buffer.byteLength)})`;
+							const textNote = `Read video file ${shown} [${videoMimeType}] (${formatSize(buffer.byteLength)})`;
 							content = [
 								{ type: "text", text: textNote },
 								{ type: "video", data: buffer.toString("base64"), mimeType: videoMimeType },
@@ -359,7 +369,7 @@ export function createReadToolDefinition(
 							if (truncation.firstLineExceedsLimit) {
 								// First line alone exceeds the byte limit. Point the model at a bash fallback.
 								const firstLineSize = formatSize(firstLineBytes);
-								outputText = `[Line ${startLineDisplay} is ${firstLineSize}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLineDisplay}p' ${path} | head -c ${DEFAULT_MAX_BYTES}]`;
+								outputText = `[Line ${startLineDisplay} is ${firstLineSize}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLineDisplay}p' ${shown} | head -c ${DEFAULT_MAX_BYTES}]`;
 								details = { truncation };
 							} else if (truncation.truncated) {
 								// Truncation occurred. Build an actionable continuation notice.

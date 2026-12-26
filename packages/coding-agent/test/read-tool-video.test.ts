@@ -35,7 +35,7 @@ describe("read tool video attachments", () => {
 		const result = await createReadTool(cwd).execute("read-video", { path });
 
 		expect(result.content).toEqual([
-			{ type: "text", text: "Read video file [video/mp4] (16B)" },
+			{ type: "text", text: `Read video file ${path} [video/mp4] (16B)` },
 			{ type: "video", data: bytes.toString("base64"), mimeType: "video/mp4" },
 		]);
 	});
@@ -76,7 +76,7 @@ describe("read tool video attachments", () => {
 		// The result is replayed after a switch to a video-capable model, so it keeps the video and
 		// no note saying the model cannot see it; pi-ai replaces the video per request instead.
 		expect(result.content).toEqual([
-			{ type: "text", text: "Read video file [video/mp4] (16B)" },
+			{ type: "text", text: `Read video file ${path} [video/mp4] (16B)` },
 			{ type: "video", data: bytes.toString("base64"), mimeType: "video/mp4" },
 		]);
 

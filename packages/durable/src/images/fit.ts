@@ -24,12 +24,15 @@ export type FittedImage =
 	| { readonly kind: "fitted"; readonly image: ImageContent; readonly notes: readonly string[] }
 	| { readonly kind: "omitted"; readonly note: string };
 
-/** What `fitImages` did: nothing, or the content with its images fitted and notes for the model. */
-export type FittedImages =
+/**
+ * What `fitImages` did: nothing, or the content with its images fitted and notes for the model. `Block` is what that
+ * content may hold: a video only when the content given may.
+ */
+export type FittedImages<Block = TextContent | ImageContent | VideoContent> =
 	| { readonly kind: "unchanged" }
 	| {
 			readonly kind: "fitted";
-			readonly content: (TextContent | ImageContent | VideoContent)[];
+			readonly content: Block[];
 			readonly notes: readonly string[];
 	  };
 
@@ -70,12 +73,12 @@ function omitted(mimeType: string, reason: string): FittedImage {
  * text and video stay where they are: a video is not decoded here, so its bytes never enter the limits below. `unchanged`
  * when every image came back as it was.
  */
-export async function fitImages(
-	content: readonly (TextContent | ImageContent | VideoContent)[],
+export async function fitImages<Block extends TextContent | ImageContent | VideoContent>(
+	content: readonly Block[],
 	limits: ImageLimits,
 	processor: ImageProcessor,
-): Promise<FittedImages> {
-	const fitted: (TextContent | ImageContent | VideoContent)[] = [];
+): Promise<FittedImages<Block | ImageContent>> {
+	const fitted: (Block | ImageContent)[] = [];
 	const notes: string[] = [];
 	let changed = false;
 	for (const item of content) {
